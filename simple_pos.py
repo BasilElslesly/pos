@@ -5,7 +5,6 @@
 """
 
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash
-from flask_socketio import SocketIO
 import json
 import os
 from datetime import datetime
@@ -13,7 +12,6 @@ import sqlite3
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'your-secret-key-here'
-socketio = SocketIO(app, cors_allowed_origins="*")
 
 # إعداد قاعدة البيانات البسيطة
 DB_FILE = 'simple_pos.db'
@@ -92,6 +90,13 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+
+    # إضافة عمود payment_method إذا لم يكن موجوداً
+    try:
+        cursor.execute("ALTER TABLE payments ADD COLUMN payment_method TEXT DEFAULT 'نقدي'")
+    except sqlite3.OperationalError:
+        # العمود موجود بالفعل
+        pass
     
     # إدراج بيانات تجريبية
     cursor.execute("SELECT COUNT(*) FROM products")
@@ -320,6 +325,31 @@ def api_search_products():
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
 
+@app.route('/api/products/<int:product_id>')
+def api_get_product(product_id):
+    """API لجلب تفاصيل منتج واحد"""
+    if 'user_id' not in session:
+        return jsonify({'success': False, 'message': 'غير مصرح'})
+
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, name, price, quantity FROM products WHERE id = ?", (product_id,))
+    product = cursor.fetchone()
+    conn.close()
+
+    if product:
+        product_data = {
+            'id': product[0],
+            'name': product[1],
+            'selling_price': product[2],
+            'current_quantity': product[3],
+            'purchase_price': product[2] * 0.7,  # تقدير
+            'alert_quantity': 5
+        }
+        return jsonify({'success': True, 'data': product_data})
+    else:
+        return jsonify({'success': False, 'message': 'المنتج غير موجود'})
+
 @app.route('/api/customers')
 def api_customers():
     """API للعملاء"""
@@ -344,6 +374,30 @@ def api_customers():
     
     return jsonify({'success': True, 'data': customers_data})
 
+@app.route('/api/customers/<int:customer_id>')
+def api_get_customer(customer_id):
+    """API لجلب تفاصيل عميل واحد"""
+    if 'user_id' not in session:
+        return jsonify({'success': False, 'message': 'غير مصرح'})
+
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, name, phone, balance FROM customers WHERE id = ?", (customer_id,))
+    customer = cursor.fetchone()
+    conn.close()
+
+    if customer:
+        customer_data = {
+            'id': customer[0],
+            'name': customer[1],
+            'phone': customer[2] or '',
+            'balance': customer[3],
+            'address': ''
+        }
+        return jsonify({'success': True, 'data': customer_data})
+    else:
+        return jsonify({'success': False, 'message': 'العميل غير موجود'})
+
 @app.route('/api/suppliers')
 def api_suppliers():
     """API للموردين"""
@@ -367,6 +421,30 @@ def api_suppliers():
         })
 
     return jsonify({'success': True, 'data': suppliers_data})
+
+@app.route('/api/suppliers/<int:supplier_id>')
+def api_get_supplier(supplier_id):
+    """API لجلب تفاصيل مورد واحد"""
+    if 'user_id' not in session:
+        return jsonify({'success': False, 'message': 'غير مصرح'})
+
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, name, phone, balance FROM suppliers WHERE id = ?", (supplier_id,))
+    supplier = cursor.fetchone()
+    conn.close()
+
+    if supplier:
+        supplier_data = {
+            'id': supplier[0],
+            'name': supplier[1],
+            'phone': supplier[2] or '',
+            'balance': supplier[3],
+            'address': ''
+        }
+        return jsonify({'success': True, 'data': supplier_data})
+    else:
+        return jsonify({'success': False, 'message': 'المورد غير موجود'})
 
 @app.route('/api/products/add', methods=['POST'])
 def api_add_product():
@@ -879,6 +957,42 @@ def api_delete_product(product_id):
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
 
+@app.route('/api/products/update-stock/<int:product_id>', methods=['PUT'])
+def api_update_product_stock(product_id):
+    """API لتحديث مخزون منتج"""
+    if 'user_id' not in session:
+        return jsonify({'success': False, 'message': 'غير مصرح'})
+
+    try:
+        data = request.get_json()
+        new_quantity = data.get('quantity')
+        operation = data.get('operation', 'set')  # 'set', 'add', 'subtract'
+
+        if new_quantity is None:
+            return jsonify({'success': False, 'message': 'الكمية مطلوبة'})
+
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+
+        if operation == 'set':
+            cursor.execute("UPDATE products SET quantity = ? WHERE id = ?", (new_quantity, product_id))
+        elif operation == 'add':
+            cursor.execute("UPDATE products SET quantity = quantity + ? WHERE id = ?", (new_quantity, product_id))
+        elif operation == 'subtract':
+            cursor.execute("UPDATE products SET quantity = quantity - ? WHERE id = ?", (new_quantity, product_id))
+        else:
+            return jsonify({'success': False, 'message': 'عملية غير صحيحة'})
+
+        if cursor.rowcount == 0:
+            return jsonify({'success': False, 'message': 'المنتج غير موجود'})
+
+        conn.commit()
+        conn.close()
+
+        return jsonify({'success': True, 'message': 'تم تحديث المخزون بنجاح'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)})
+
 @app.route('/api/customers/add', methods=['POST'])
 def api_add_customer():
     """API لإضافة عميل جديد"""
@@ -1166,16 +1280,16 @@ def get_returns_stats():
 if __name__ == '__main__':
     # إنشاء قاعدة البيانات
     init_db()
-    
+
     print("🚀 تشغيل نظام نقطة البيع المبسط...")
     print("📱 الرابط: http://localhost:5001")
     print("🔐 بيانات الدخول:")
     print("   اسم المستخدم: admin")
     print("   كلمة المرور: 3110")
     print("=" * 50)
-    
+
     try:
-        socketio.run(app, host='0.0.0.0', port=5001, debug=False)
+        app.run(host='0.0.0.0', port=5001, debug=False)
     except Exception as e:
         print(f"❌ خطأ في تشغيل التطبيق: {e}")
         input("اضغط Enter للخروج...")

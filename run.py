@@ -11,8 +11,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
-    from simple_pos import app, socketio, init_db
-    
+    from simple_pos import app, init_db
+
     def main():
         """دالة التشغيل الرئيسية"""
         print("🚀 تشغيل نظام نقطة البيع المتكامل...")
@@ -24,13 +24,12 @@ try:
         print("=" * 50)
         print("💡 للإيقاف: اضغط Ctrl+C")
         print()
-        
+
         # إنشاء قاعدة البيانات
         init_db()
-        
+
         # تشغيل الخادم
-        socketio.run(
-            app,
+        app.run(
             host='0.0.0.0',
             port=5001,
             debug=False,
